@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plancia: editor territori</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.20.9/dist/leaflet-geoman.css">
+<style>
+  :root { --bg:#f4f1ea; --panel:#ffffff; --ink:#222; --muted:#777; --edge:#cfcaba; --btn:#2e4057; --accent:#c0392b; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#171717; --panel:#232323; --ink:#eee; --muted:#aaa; --edge:#555; --btn:#4a6080; } }
+  html, body { height:100%; margin:0; }
+  body { display:flex; flex-direction:column; background:var(--bg); color:var(--ink); font-family:system-ui,-apple-system,sans-serif; font-size:14px; }
+  header { flex:none; display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:8px 12px; background:var(--panel); border-bottom:1px solid var(--edge); }
+  header h1 { font-size:16px; margin:0 10px 0 0; }
+  button, select, input { font:inherit; }
+  button { padding:5px 9px; border:1px solid var(--edge); border-radius:6px; background:var(--panel); color:var(--ink); cursor:pointer; }
+  button.primary { background:var(--btn); color:#fff; border-color:var(--btn); }
+  button.danger { color:var(--accent); }
+  #main { flex:1 1 auto; min-height:0; display:flex; }
+  #map { flex:1 1 auto; min-width:0; background:#fff; }
+  #side { flex:none; width:330px; overflow:auto; background:var(--panel); border-left:1px solid var(--edge); padding:10px; }
+  .muted { color:var(--muted); font-size:12px; }
+  .terr { border:1px solid var(--edge); border-radius:8px; padding:8px; margin-bottom:8px; }
+  .terr.sel { border-color:var(--accent); }
+  .terr input[type=text] { width:100%; box-sizing:border-box; padding:4px; }
+  .terr select { width:100%; margin-top:4px; padding:4px; }
+  .swatch { display:inline-block; width:12px; height:12px; border-radius:3px; margin-right:6px; vertical-align:middle; }
+  .adj { font-size:12px; color:var(--muted); margin-top:4px; }
+  #status { color:var(--muted); font-size:12px; }
+  .leaflet-container { background:#fff; }
+  @media (max-width:760px) { #main { flex-direction:column; } #side { width:auto; max-height:45%; border-left:none; border-top:1px solid var(--edge); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Plancia</h1>
+  <button id="bDraw" class="primary">Disegna territorio</button>
+  <button id="bEdit">Modifica vertici</button>
+  <button id="bCut">Taglia / spezza</button>
+  <button id="bDel" class="danger">Elimina</button>
+  <button id="bStop">Stop</button>
+  <span style="flex:1"></span>
+  <button id="bExp">Esporta JSON</button>
+  <button id="bImp">Importa JSON</button>
+  <input type="file" id="fIn" accept=".json,application/json" hidden>
+  <span id="status"></span>
+</header>
+<div id="main">
+  <div id="map"></div>
+  <div id="side"></div>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.20.9/dist/leaflet-geoman.min.js"></script>
+<script>
+// plancia: rettangolo quasi quadrato sulla Valsesia (lat/lng)
+const BOUNDS = [[45.5942, 7.9087], [45.9533, 8.4135]];
+const ORIGIN_LAT = 45.77;
+const REGIONI = [
+  {nome:"La Città", colore:"#c0392b"},
+  {nome:"Territori del Sud", colore:"#d68910"},
+  {nome:"Valsesia", colore:"#16a085"},
+  {nome:"Val Mastallone", colore:"#7d3c98"},
+  {nome:"Territori del Nord", colore:"#2e86c1"},
+  {nome:"Territori del Lago", colore:"#229954"},
+  {nome:"Territori Ribelli", colore:"#e84393"}
+];
+const colOf = nome => (REGIONI.find(r => r.nome === nome) || {colore:"#999"}).colore;
+const KEY = "plancia_v1";
+const TOL = 2;                   // tolleranza di sovrapposizione del confine, in metri
+let seq = 0;
+const T = new Map();             // id -> {id, name, region, capital, layer}
+let selId = null;
+
+// --- mappa quadrata (CRS semplice: x = lng, y = lat) ---
+const map = L.map("map", { maxZoom: 19 });
+L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
+  maxZoom: 19, attribution: "Tiles © Esri, Maxar, Earthstar Geographics"
+}).addTo(map);
+const nomiLuoghi = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}", {
+  maxZoom: 19, attribution: "Nomi © Esri"
+});
+L.control.layers(null, { "Nomi dei luoghi": nomiLuoghi }, { collapsed: false }).addTo(map);
+nomiLuoghi.addTo(map);
+L.rectangle(BOUNDS, { color:"#ffdd00", weight:2, dashArray:"6 4", fill:false }).addTo(map);
+map.fitBounds(BOUNDS, { padding:[10,10] });
+map.pm.setGlobalOptions({ snappable:true, snapDistance:14, allowSelfIntersection:false });
+
+const statusEl = document.getElementById("status");
+const flash = t => { statusEl.textContent = t; clearTimeout(flash.h); flash.h = setTimeout(() => statusEl.textContent = "", 2000); };
+
+// --- geometria ---
+// anello in gradi [lng, lat], come nel GeoJSON
+function anelloLL(layer){ return layer.getLatLngs()[0].map(ll => [ll.lng, ll.lat]); }
+// anello proiettato in metri, per confronti di distanza
+function anelloDi(layer){
+  const k = Math.cos(ORIGIN_LAT * Math.PI / 180);
+  return anelloLL(layer).map(([x,y]) => [x * 111320 * k, y * 110574]);
+}
+function segmenti(ring){ const out=[]; for (let i=0;i<ring.length;i++){ out.push([ring[i], ring[(i+1)%ring.length]]); } return out; }
+function sovrapposizione(s1, s2){
+  const [a,b]=s1, [c,d]=s2;
+  const cross=(p,q,r)=>(q[0]-p[0])*(r[1]-p[1])-(q[1]-p[1])*(r[0]-p[0]);
+  const len = Math.hypot(b[0]-a[0], b[1]-a[1]);
+  if (len < 1e-9) return 0;
+  // distanza dei punti c e d dalla retta di s1
+  if (Math.abs(cross(a,b,c))/len > TOL || Math.abs(cross(a,b,d))/len > TOL) return 0;
+  // lunghezza del tratto in comune, proiettata sulla direzione di s1
+  const u = p => ((p[0]-a[0])*(b[0]-a[0]) + (p[1]-a[1])*(b[1]-a[1])) / (len*len);
+  const t1 = Math.max(0, Math.min(u(c), u(d))), t2 = Math.min(1, Math.max(u(c), u(d)));
+  return Math.max(0, t2 - t1) * len;
+}
+function confinoComune(r1, r2){
+  let tot = 0;
+  for (const s1 of segmenti(r1)) for (const s2 of segmenti(r2)) tot += sovrapposizione(s1, s2);
+  return tot;
+}
+function ricalcolaAdiacenze(){
+  const ids = [...T.keys()];
+  const adj = new Map(ids.map(i => [i, new Set()]));
+  const ring = new Map(ids.map(i => [i, anelloDi(T.get(i).layer)]));
+  for (let i=0;i<ids.length;i++) for (let j=i+1;j<ids.length;j++) {
+    if (confinoComune(ring.get(ids[i]), ring.get(ids[j])) > TOL) { adj.get(ids[i]).add(ids[j]); adj.get(ids[j]).add(ids[i]); }
+  }
+  return adj;
+}
+
+// --- territori ---
+function nuovoTerritorio(layer, id, nome, regione, capitale){
+  const t = { id: id || ("T" + String(++seq).padStart(2,"0")), name: nome || ("Territorio " + seq), region: regione || "", capital: !!capitale, layer };
+  if (!id && !nome) {}
+  const n = parseInt(t.id.replace(/\D/g,""),10); if (!isNaN(n) && n > seq) seq = n;
+  T.set(t.id, t);
+  applicaStile(t);
+  layer.on("click", () => seleziona(t.id));
+  layer.on("pm:edit", () => aggiorna());
+  return t;
+}
+function applicaStile(t){
+  t.layer.setStyle({ color: "#333", weight: 2, fillColor: colOf(t.region), fillOpacity: 0.55 });
+  t.layer.bindTooltip(t.name + (t.capital ? " ★" : ""), { permanent: false, direction: "center" });
+}
+function seleziona(id){ selId = id; renderSide(); }
+function rimuovi(id){
+  const t = T.get(id); if (!t) return;
+  map.removeLayer(t.layer); T.delete(id);
+  if (selId === id) selId = null;
+  aggiorna();
+}
+
+// --- disegno / modifica ---
+map.on("pm:create", e => {
+  const t = nuovoTerritorio(e.layer);
+  selId = t.id;
+  e.layer.on("pm:edit", () => aggiorna());
+  aggiorna();
+  flash("Territorio creato: dai un nome a destra.");
+});
+map.on("pm:remove", e => { for (const [id,t] of T) if (t.layer === e.layer) { T.delete(id); if (selId===id) selId=null; } aggiorna(); });
+map.on("pm:cut", e => {
+  // il taglio crea due poligoni: il nuovo prende nome e regione dall'originale
+  const orig = [...T.values()].find(t => t.layer === e.originalLayer);
+  if (orig) {
+    e.layer.__nuovo = true;
+    const t2 = nuovoTerritorio(e.layer, null, orig.name + " (2)", orig.region, false);
+    orig.name = orig.name + " (1)";
+    applicaStile(orig);
+    selId = t2.id;
+  }
+  aggiorna();
+});
+
+function attiva(m){
+  map.pm.disableDraw(); map.pm.disableGlobalEditMode(); map.pm.disableGlobalCutMode(); map.pm.disableGlobalRemovalMode();
+  if (m === "draw") map.pm.enableDraw("Polygon", { snappable:true, snapDistance:14 });
+  if (m === "edit") map.pm.enableGlobalEditMode({ snappable:true });
+  if (m === "cut") map.pm.enableGlobalCutMode();
+  if (m === "del") map.pm.enableGlobalRemovalMode();
+  document.querySelectorAll("header button[id^=b]").forEach(b => b.classList.toggle("primary", b.id === {draw:"bDraw",edit:"bEdit",cut:"bCut",del:"bDel"}[m]));
+}
+document.getElementById("bDraw").onclick = () => attiva("draw");
+document.getElementById("bEdit").onclick = () => attiva("edit");
+document.getElementById("bCut").onclick = () => attiva("cut");
+document.getElementById("bDel").onclick = () => attiva("del");
+document.getElementById("bStop").onclick = () => attiva("none");
+
+// --- aggiornamento: adiacenze e pannello ---
+let timer = null;
+function aggiorna(){ clearTimeout(timer); timer = setTimeout(() => { renderSide(); salva(); }, 80); }
+function renderSide(){
+  const side = document.getElementById("side");
+  const adj = ricalcolaAdiacenze();
+  const nome = id => (T.get(id) || {}).name || id;
+  let html = `<div class="muted">Territori: ${T.size} · Clicca un territorio sulla mappa per selezionarlo.</div>`;
+  html += `<div style="margin:8px 0"><b>Regioni</b></div>`;
+  REGIONI.forEach(r => html += `<div><span class="swatch" style="background:${r.colore}"></span>${r.nome}</div>`);
+  html += `<hr>`;
+  [...T.values()].forEach(t => {
+    const vicini = [...(adj.get(t.id)||[])].map(nome).join(", ") || "nessuno";
+    html += `<div class="terr ${selId===t.id?"sel":""}" data-id="${t.id}">
+      <div class="muted">${t.id}${t.capital ? " · capitale" : ""}</div>
+      <input type="text" data-f="name" data-id="${t.id}" value="${esc(t.name)}">
+      <select data-f="region" data-id="${t.id}"><option value="">(nessuna regione)</option>${REGIONI.map(r => `<option ${r.nome===t.region?"selected":""}>${r.nome}</option>`).join("")}</select>
+      <label class="muted"><input type="checkbox" data-f="capital" data-id="${t.id}" ${t.capital?"checked":""}> capitale</label>
+      <div class="adj">Confina con: ${esc(vicini)}</div>
+      <button data-del="${t.id}" class="danger" style="margin-top:4px">Elimina</button>
+    </div>`;
+  });
+  side.innerHTML = html;
+  side.querySelectorAll("[data-id]").forEach(el => {
+    el.addEventListener("click", ev => { if (ev.target.closest("input,select,button,label")) return; seleziona(el.dataset.id); });
+  });
+  side.querySelectorAll("input[type=text]").forEach(el => el.addEventListener("input", e => {
+    const t = T.get(e.target.dataset.id); t.name = e.target.value; applicaStile(t); salva();
+  }));
+  side.querySelectorAll("select[data-f=region]").forEach(el => el.addEventListener("change", e => {
+    const t = T.get(e.target.dataset.id); t.region = e.target.value; applicaStile(t); renderSide(); salva();
+  }));
+  side.querySelectorAll("input[data-f=capital]").forEach(el => el.addEventListener("change", e => {
+    const t = T.get(e.target.dataset.id); t.capital = e.target.checked; applicaStile(t); renderSide(); salva();
+  }));
+  side.querySelectorAll("button[data-del]").forEach(el => el.onclick = () => rimuovi(el.dataset.del));
+  // evidenzia il territorio selezionato
+  T.forEach((t,id) => t.layer.setStyle({ weight: id===selId?4:2, color: id===selId?"#c0392b":"#333" }));
+}
+function esc(s){ return String(s).replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;"); }
+
+// --- salvataggio / esportazione ---
+function esporta(){
+  const adj = ricalcolaAdiacenze();
+  const features = [...T.values()].map(t => ({
+    type:"Feature",
+    properties:{ id:t.id, nome:t.name, regione:t.region, capitale:t.capital },
+    geometry:{ type:"Polygon", coordinates:[ [...anelloLL(t.layer), anelloLL(t.layer)[0]] ] }
+  }));
+  const archi = [];
+  adj.forEach((set,a) => set.forEach(b => { if (a < b) archi.push([a,b]); }));
+  return { tipo:"plancia", bbox:BOUNDS, territori:{ type:"FeatureCollection", features }, archi, seq };
+}
+function salva(){ try { localStorage.setItem(KEY, JSON.stringify(esporta())); } catch(e) {} }
+function carica(d){
+  T.forEach(t => map.removeLayer(t.layer)); T.clear(); selId = null;
+  seq = d.seq || 0;
+  d.territori.features.forEach(f => {
+    const layer = L.polygon(f.geometry.coordinates[0].slice(0,-1).map(([x,y]) => [y,x]), { color:"#333", weight:2 }).addTo(map);
+    const p = f.properties;
+    nuovoTerritorio(layer, p.id, p.nome, p.regione, p.capitale);
+  });
+  aggiorna();
+}
+document.getElementById("bExp").onclick = () => {
+  const blob = new Blob([JSON.stringify(esporta(), null, 2)], {type:"application/json"});
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "plancia.json";
+  document.body.appendChild(a); a.click(); a.remove();
+};
+document.getElementById("bImp").onclick = () => document.getElementById("fIn").click();
+document.getElementById("fIn").onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  const r = new FileReader();
+  r.onload = () => { try { carica(JSON.parse(r.result)); flash("importato"); } catch(err) { flash("file non valido"); } };
+  r.readAsText(f); e.target.value = "";
+};
+
+// --- avvio: ripristina dal browser se c'è ---
+try { const s = localStorage.getItem(KEY); if (s) carica(JSON.parse(s)); } catch(e) {}
+renderSide();
+</script>
+</body>
+</html>

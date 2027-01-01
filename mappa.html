@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Editor mappa Risiko</title>
+<style>
+  :root { --bg:#f7f5f0; --panel:#ffffff; --ink:#222; --muted:#777; --edge:#999; --sel:#e67e22; --btn:#2e4057; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#1b1b1b; --panel:#262626; --ink:#eee; --muted:#aaa; --edge:#666; --btn:#4a6080; } }
+  :root[data-theme="dark"] { --bg:#1b1b1b; --panel:#262626; --ink:#eee; --muted:#aaa; --edge:#666; --btn:#4a6080; }
+  html, body { height:100%; }
+  body { margin:0; display:flex; flex-direction:column; overflow:hidden; background:var(--bg); color:var(--ink); font-family:system-ui,-apple-system,sans-serif; font-size:14px; }
+  #toolbar { flex:none; display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:8px 12px; background:var(--panel); border-bottom:1px solid var(--edge); }
+  #toolbar .grp { display:flex; gap:4px; align-items:center; margin-right:10px; }
+  button { font:inherit; padding:5px 9px; border:1px solid var(--edge); border-radius:6px; background:var(--panel); color:var(--ink); cursor:pointer; }
+  button.on { background:var(--btn); color:#fff; border-color:var(--btn); }
+  button.danger { color:#c0392b; }
+  #main { flex:1 1 auto; min-height:0; display:flex; }
+  #canvas { flex:1 1 auto; min-width:0; }
+  svg { width:100%; height:100%; display:block; }
+  line.e { stroke:var(--edge); stroke-width:2; }
+  line.e.hov { stroke:#c0392b; stroke-width:3; }
+  circle.n { stroke:var(--bg); stroke-width:2; cursor:grab; }
+  circle.n.sel { stroke:var(--sel); stroke-width:4; }
+  circle.n.src { stroke:#2980b9; stroke-width:4; }
+  circle.cap { fill:none; stroke:var(--ink); stroke-width:2.5; pointer-events:none; }
+  text.l { fill:var(--ink); font-size:11px; pointer-events:none; }
+  #panel { flex:none; width:270px; overflow:auto; padding:12px; background:var(--panel); border-left:1px solid var(--edge); }
+  #panel .sec { margin-bottom:14px; padding-bottom:10px; border-bottom:1px solid var(--edge); }
+  #panel label { display:block; margin:8px 0 2px; color:var(--muted); font-size:12px; }
+  #panel input, #panel select { width:100%; box-sizing:border-box; padding:5px; font:inherit; border:1px solid var(--edge); border-radius:4px; background:var(--bg); color:var(--ink); }
+  #panel .grow { display:flex; align-items:center; gap:6px; margin:6px 0; }
+  #panel .grow .gl { width:92px; font-size:12px; flex:none; }
+  #panel .grow input { flex:1 1 auto; min-width:0; }
+  .sw { display:inline-block; width:11px; height:11px; border-radius:50%; flex:none; }
+  .hint { color:var(--muted); font-size:13px; line-height:1.4; }
+  #status { color:var(--muted); font-size:12px; }
+  @media (max-width: 700px) { #main { flex-direction:column; } #panel { width:auto; border-left:none; border-top:1px solid var(--edge); max-height:38%; } }
+</style>
+</head>
+<body>
+<div id="toolbar">
+  <div class="grp">
+    <button data-mode="sposta" class="on">Sposta</button>
+    <button data-mode="collega">Collega</button>
+    <button data-mode="aggiungi">Aggiungi nodo</button>
+    <button data-mode="elimina">Elimina</button>
+    <button id="vista">Vista regioni</button>
+  </div>
+  <div class="grp">
+    <button id="exJson">Esporta JSON</button>
+    <button id="imJson">Importa JSON</button>
+    <button id="exCsv">Esporta CSV</button>
+    <button id="reset" class="danger">Ripristina</button>
+  </div>
+  <input type="file" id="fileIn" accept=".json,application/json" hidden>
+  <span id="status"></span>
+</div>
+<div id="main">
+  <div id="canvas"><svg id="map" viewBox="0 0 1040 620" preserveAspectRatio="xMidYMid meet"></svg></div>
+  <div id="panel"></div>
+</div>
+<script>
+const KEY = "mapp_v1";
+const DEFAULT = {"nodes": [], "edges": [], "gruppi": {"rosso": {"label": "La Città", "colore": "#c0392b", "regione": "La Città"}, "arancio": {"label": "Territori del Sud", "colore": "#d68910", "regione": "Territori del Sud"}, "blu": {"label": "Valsesia", "colore": "#2e86c1", "regione": "Valsesia"}, "viola": {"label": "Val Mastallone", "colore": "#7d3c98", "regione": "Val Mastallone"}, "verde": {"label": "Territori del Nord", "colore": "#229954", "regione": "Territori del Nord"}, "turchese": {"label": "Territori del Lago", "colore": "#138d75", "regione": "Territori del Lago"}, "ribelli": {"label": "Territori Ribelli", "colore": "#e84393", "regione": "Territori Ribelli"}}};
+const GRUPPI_DEF = {"rosso": {"label": "La Città", "colore": "#c0392b", "regione": "La Città"}, "arancio": {"label": "Territori del Sud", "colore": "#d68910", "regione": "Territori del Sud"}, "blu": {"label": "Valsesia", "colore": "#2e86c1", "regione": "Valsesia"}, "viola": {"label": "Val Mastallone", "colore": "#7d3c98", "regione": "Val Mastallone"}, "verde": {"label": "Territori del Nord", "colore": "#229954", "regione": "Territori del Nord"}, "turchese": {"label": "Territori del Lago", "colore": "#138d75", "regione": "Territori del Lago"}, "ribelli": {"label": "Territori Ribelli", "colore": "#e84393", "regione": "Territori Ribelli"}};
+const CONT_TO_GRUPPO = {"Nord America":"rosso","Sud America":"arancio","Europa":"blu","Africa":"viola","Asia":"verde","Oceania":"turchese","Altro":"grigio"};
+const NS = "http://www.w3.org/2000/svg";
+const svg = document.getElementById("map");
+const panel = document.getElementById("panel");
+const statusEl = document.getElementById("status");
+
+function clone(o){ return JSON.parse(JSON.stringify(o)); }
+function migrate(s){
+  if (!s.gruppi) s.gruppi = clone(GRUPPI_DEF);
+  s.nodes.forEach(n => {
+    if (!n.gruppo) n.gruppo = "";
+    if (!s.gruppi[n.gruppo]) n.gruppo = "";
+    delete n.cont; delete n.region;
+    if (n.capital === undefined) n.capital = false;
+  });
+  return s;
+}
+function load(){ try { const s = localStorage.getItem(KEY); return s ? JSON.parse(s) : null; } catch(e) { return null; } }
+function save(){ try { localStorage.setItem(KEY, JSON.stringify(state)); flash("salvato nel browser"); } catch(e) { flash("salvataggio locale non disponibile"); } }
+function flash(t){ statusEl.textContent = t; clearTimeout(flash.t); flash.t = setTimeout(() => statusEl.textContent = "", 1800); }
+
+let state = migrate(load() || clone(DEFAULT));
+let mode = "sposta";
+let selNode = null, linkSrc = null, dragId = null, hovEdge = null;
+let view = "terr";
+let regDrag = null;
+
+function node(id){ return state.nodes.find(n => n.id === id); }
+function edgeKey(a,b){ return a < b ? a + "|" + b : b + "|" + a; }
+function hasEdge(a,b){ return state.edges.some(e => edgeKey(e[0],e[1]) === edgeKey(a,b)); }
+function colorOf(n){ return (state.gruppi[n.gruppo] || {}).colore || "#ffffff"; }
+function toggleEdge(a,b){
+  if (a === b) return;
+  if (hasEdge(a,b)) state.edges = state.edges.filter(e => edgeKey(e[0],e[1]) !== edgeKey(a,b));
+  else state.edges.push([a,b]);
+  save(); render();
+}
+function removeNode(id){
+  state.nodes = state.nodes.filter(n => n.id !== id);
+  state.edges = state.edges.filter(e => e[0] !== id && e[1] !== id);
+  if (selNode === id) selNode = null;
+  if (linkSrc === id) linkSrc = null;
+  save(); render(); renderPanel();
+}
+function nextId(){
+  let m = 0;
+  state.nodes.forEach(n => { const k = parseInt(String(n.id).replace(/\D/g,""),10); if (!isNaN(k) && k > m) m = k; });
+  return "T" + String(m + 1).padStart(2, "0");
+}
+function svgPoint(evt){
+  const pt = svg.createSVGPoint();
+  pt.x = evt.clientX; pt.y = evt.clientY;
+  return pt.matrixTransform(svg.getScreenCTM().inverse());
+}
+
+function render(){
+  if (view === "reg") { renderRegions(); return; }
+  svg.innerHTML = "";
+  const byId = Object.fromEntries(state.nodes.map(n => [n.id, n]));
+  state.edges.forEach(([a,b]) => {
+    const A = byId[a], B = byId[b];
+    if (!A || !B) return;
+    const l = document.createElementNS(NS, "line");
+    l.setAttribute("x1", A.x); l.setAttribute("y1", A.y);
+    l.setAttribute("x2", B.x); l.setAttribute("y2", B.y);
+    l.setAttribute("class", "e" + (hovEdge === edgeKey(a,b) ? " hov" : ""));
+    l.addEventListener("pointerenter", () => { if (mode === "elimina") { hovEdge = edgeKey(a,b); render(); } });
+    l.addEventListener("pointerleave", () => { if (hovEdge) { hovEdge = null; render(); } });
+    l.addEventListener("pointerdown", ev => {
+      if (mode !== "elimina") return;
+      ev.stopPropagation();
+      state.edges = state.edges.filter(e => edgeKey(e[0],e[1]) !== edgeKey(a,b));
+      hovEdge = null; save(); render();
+    });
+    svg.appendChild(l);
+  });
+  state.nodes.forEach(n => {
+    const g = document.createElementNS(NS, "g");
+    const c = document.createElementNS(NS, "circle");
+    c.setAttribute("cx", n.x); c.setAttribute("cy", n.y); c.setAttribute("r", 9);
+    c.setAttribute("fill", colorOf(n));
+    let cls = "n";
+    if (selNode === n.id) cls += " sel";
+    if (linkSrc === n.id) cls += " src";
+    c.setAttribute("class", cls);
+    g.appendChild(c);
+    if (n.capital) {
+      const ring = document.createElementNS(NS, "circle");
+      ring.setAttribute("cx", n.x); ring.setAttribute("cy", n.y); ring.setAttribute("r", 16);
+      ring.setAttribute("class", "cap");
+      g.appendChild(ring);
+    }
+    const t = document.createElementNS(NS, "text");
+    t.setAttribute("x", n.x + 12); t.setAttribute("y", n.y + 4);
+    t.setAttribute("class", "l");
+    t.textContent = n.name || n.id;
+    g.appendChild(t);
+    g.addEventListener("pointerdown", ev => onNodeDown(ev, n.id));
+    svg.appendChild(g);
+  });
+}
+
+function regionData(){
+  const keys = Object.keys(state.gruppi).filter(k => state.nodes.some(n => n.gruppo === k));
+  const name = k => (state.gruppi[k].regione || "").trim() || (state.gruppi[k].label + " (senza nome)");
+  const cnt = k => state.nodes.filter(n => n.gruppo === k).length;
+  const pairs = {};
+  state.edges.forEach(([a,b]) => {
+    const A = node(a), B = node(b);
+    if (!A || !B || A.gruppo === B.gruppo) return;
+    const key = [A.gruppo, B.gruppo].sort().join("|");
+    pairs[key] = (pairs[key] || 0) + 1;
+  });
+  const neigh = {}; keys.forEach(k => neigh[k] = new Set());
+  Object.keys(pairs).forEach(key => {
+    const [x,y] = key.split("|");
+    if (neigh[x] && neigh[y]) { neigh[x].add(y); neigh[y].add(x); }
+  });
+  return {keys, name, cnt, pairs, neigh};
+}
+function renderRegions(){
+  const d = regionData();
+  svg.innerHTML = "";
+  const N = d.keys.length, cx = 520, cy = 310, R = 200;
+  const pos = {};
+  d.keys.forEach((k,i) => {
+    const ang = -Math.PI/2 + 2*Math.PI*i/Math.max(N,1);
+    pos[k] = (state.regPos && state.regPos[k]) || [cx + R*Math.cos(ang), cy + R*Math.sin(ang)];
+  });
+  Object.entries(d.pairs).forEach(([key,c]) => {
+    const [x,y] = key.split("|");
+    if (!pos[x] || !pos[y]) return;
+    const l = document.createElementNS(NS, "line");
+    l.setAttribute("x1", pos[x][0]); l.setAttribute("y1", pos[x][1]);
+    l.setAttribute("x2", pos[y][0]); l.setAttribute("y2", pos[y][1]);
+    l.setAttribute("class", "e");
+    l.setAttribute("stroke-width", 2 + c);
+    svg.appendChild(l);
+    const t = document.createElementNS(NS, "text");
+    t.setAttribute("x", (pos[x][0]+pos[y][0])/2); t.setAttribute("y", (pos[x][1]+pos[y][1])/2 - 6);
+    t.setAttribute("text-anchor", "middle"); t.setAttribute("class", "l"); t.setAttribute("font-weight", "700");
+    t.textContent = c;
+    svg.appendChild(t);
+  });
+  d.keys.forEach(k => {
+    const [x,y] = pos[k];
+    const r = 22 + Math.min(d.cnt(k), 10) * 1.2;
+    const g = document.createElementNS(NS, "g");
+    const c = document.createElementNS(NS, "circle");
+    c.setAttribute("cx", x); c.setAttribute("cy", y); c.setAttribute("r", r);
+    c.setAttribute("fill", (state.gruppi[k] || {}).colore || "#ffffff");
+    c.setAttribute("class", "n");
+    g.appendChild(c);
+    const deg = document.createElementNS(NS, "text");
+    deg.setAttribute("x", x); deg.setAttribute("y", y + 6);
+    deg.setAttribute("text-anchor", "middle"); deg.setAttribute("font-size", "16");
+    deg.setAttribute("font-weight", "700"); deg.setAttribute("fill", "#fff");
+    deg.setAttribute("pointer-events", "none");
+    deg.textContent = d.neigh[k].size;
+    g.appendChild(deg);
+    const t = document.createElementNS(NS, "text");
+    t.setAttribute("x", x); t.setAttribute("y", y + r + 16);
+    t.setAttribute("text-anchor", "middle"); t.setAttribute("class", "l"); t.setAttribute("font-weight", "700");
+    t.textContent = d.name(k) + " (" + d.cnt(k) + ")";
+    g.appendChild(t);
+    g.addEventListener("pointerdown", ev => { ev.stopPropagation(); regDrag = k; svg.setPointerCapture(ev.pointerId); });
+    svg.appendChild(g);
+  });
+}
+function renderRegionPanel(){
+  const d = regionData();
+  const rows = d.keys.slice().sort((a,b) => d.neigh[b].size - d.neigh[a].size).map(k =>
+    `<tr><td>${esc(d.name(k))}</td><td>${d.cnt(k)}</td><td>${d.neigh[k].size}</td><td>${esc([...d.neigh[k]].map(x => d.name(x)).join(", ") || "nessuno")}</td></tr>`).join("");
+  panel.innerHTML = `<div class="sec"><strong>Vista regioni</strong>
+    <div class="hint">Calcolata dai colori e dai collegamenti. Per cambiare i nomi torna alla vista territori.</div></div>
+    <table style="width:100%;font-size:12px;border-collapse:collapse">
+      <thead><tr><th align="left">Regione</th><th>Terr.</th><th>Grado</th><th align="left">Confina con</th></tr></thead>
+      <tbody>${rows}</tbody></table>`;
+}
+
+function onNodeDown(ev, id){
+  ev.stopPropagation();
+  if (mode === "sposta") {
+    dragId = id; selNode = id; linkSrc = null;
+    svg.setPointerCapture(ev.pointerId);
+    renderPanel(); render();
+  } else if (mode === "collega") {
+    if (linkSrc === null) { linkSrc = id; selNode = id; render(); renderPanel(); }
+    else { toggleEdge(linkSrc, id); linkSrc = null; selNode = id; renderPanel(); }
+  } else if (mode === "elimina") {
+    removeNode(id);
+  } else if (mode === "aggiungi") {
+    selNode = id; renderPanel(); render();
+  }
+}
+
+svg.addEventListener("pointerdown", ev => {
+  if (view === "reg") return;
+  if (ev.target !== svg) return;
+  if (mode === "aggiungi") {
+    const p = svgPoint(ev);
+    const id = nextId();
+    state.nodes.push({ id, name: "Nuovo " + id.slice(1), gruppo: "", capital: false, x: Math.round(p.x), y: Math.round(p.y) });
+    selNode = id; save(); render(); renderPanel();
+  } else {
+    selNode = null; linkSrc = null; render(); renderPanel();
+  }
+});
+svg.addEventListener("pointermove", ev => {
+  if (view === "reg") {
+    if (!regDrag) return;
+    const p = svgPoint(ev);
+    state.regPos = state.regPos || {};
+    state.regPos[regDrag] = [Math.round(Math.max(20, Math.min(1020, p.x))), Math.round(Math.max(20, Math.min(600, p.y)))];
+    render();
+    return;
+  }
+  if (!dragId) return;
+  const p = svgPoint(ev);
+  const n = node(dragId);
+  if (!n) return;
+  n.x = Math.round(Math.max(10, Math.min(1030, p.x)));
+  n.y = Math.round(Math.max(10, Math.min(610, p.y)));
+  render();
+});
+svg.addEventListener("pointerup", () => { if (dragId) { dragId = null; save(); } if (regDrag) { regDrag = null; save(); } });
+
+function hintFor(m){
+  return m === "collega" ? "Clicca un nodo e poi un altro per creare o togliere un collegamento."
+    : m === "aggiungi" ? "Clicca sullo sfondo per aggiungere un territorio."
+    : m === "elimina" ? "Clicca un nodo per eliminarlo, o un collegamento per toglierlo."
+    : "Trascina un nodo per spostarlo. Seleziona un nodo per modificarne nome e gruppo.";
+}
+
+function renderPanel(){
+  if (view === "reg") { panel.style.display = "none"; return; }
+  panel.style.display = "";
+  let html = `<div class="sec"><strong>Regioni per colore</strong>
+    <div class="hint">Scrivi la regione una volta: vale per tutti i pallini di quel colore.</div>`;
+  Object.entries(state.gruppi).forEach(([k,g]) => {
+    const count = state.nodes.filter(n => n.gruppo === k).length;
+    html += `<div class="grow"><span class="sw" style="background:${g.colore}"></span>
+      <span class="gl">${esc(g.label)} (${count})</span>
+      <input data-g="${k}" value="${esc(g.regione || "")}" placeholder="regione"></div>`;
+  });
+  html += `</div>`;
+  const n = selNode && node(selNode);
+  if (n) {
+    html += `<div class="sec">
+      <div class="hint">ID: <strong>${n.id}</strong></div>
+      <label>Nome</label><input id="fName" value="${esc(n.name || "")}">
+      <label>Colore</label><select id="fGrp">${Object.entries(state.gruppi).map(([k,g]) => `<option value="${k}" ${k === n.gruppo ? "selected" : ""}>${esc(g.label)}</option>`).join("")}</select>
+      <div style="margin-top:10px"><button id="fCap">${n.capital ? "Togli capitale" : "Segna come capitale"}</button></div>
+      <div style="margin-top:8px"><button id="fDel" class="danger">Elimina territorio</button></div>
+      <div class="hint" style="margin-top:10px">Collegato a: ${state.edges.filter(e => e[0] === n.id || e[1] === n.id).map(e => (node(e[0] === n.id ? e[1] : e[0]) || {}).name || "?").join(", ") || "nessuno"}</div>
+    </div>`;
+  } else {
+    html += `<div class="hint">${hintFor(mode)}</div>`;
+  }
+  panel.innerHTML = html;
+  panel.querySelectorAll("input[data-g]").forEach(inp => inp.addEventListener("input", e => {
+    state.gruppi[e.target.dataset.g].regione = e.target.value; save();
+  }));
+  if (n) {
+    document.getElementById("fName").addEventListener("input", e => { n.name = e.target.value; save(); render(); });
+    document.getElementById("fGrp").addEventListener("change", e => { n.gruppo = e.target.value; save(); render(); renderPanel(); });
+    document.getElementById("fCap").addEventListener("click", () => { n.capital = !n.capital; save(); render(); renderPanel(); });
+    document.getElementById("fDel").addEventListener("click", () => removeNode(n.id));
+  }
+}
+function esc(s){ return String(s).replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;"); }
+
+document.querySelectorAll("[data-mode]").forEach(b => b.addEventListener("click", () => {
+  mode = b.dataset.mode;
+  document.querySelectorAll("[data-mode]").forEach(x => x.classList.toggle("on", x === b));
+  linkSrc = null; hovEdge = null; render(); renderPanel();
+}));
+
+function download(name, text, type){
+  const blob = new Blob([text], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function csvField(v){ const s = String(v ?? ""); return /[",\n;]/.test(s) ? '"' + s.replace(/"/g,'""') + '"' : s; }
+
+document.getElementById("vista").addEventListener("click", e => {
+  view = view === "terr" ? "reg" : "terr";
+  e.target.classList.toggle("on", view === "reg");
+  e.target.textContent = view === "reg" ? "Vista territori" : "Vista regioni";
+  render(); renderPanel();
+});
+document.getElementById("exJson").addEventListener("click", () => download("mappa.json", JSON.stringify(state, null, 2), "application/json"));
+document.getElementById("exCsv").addEventListener("click", () => {
+  const nodes = ["id,nome,regione,gruppo,capitale,x,y"].concat(state.nodes.map(n => {
+    const g = state.gruppi[n.gruppo] || {};
+    return [n.id, n.name, g.regione || "", g.label || "", n.capital ? "sì" : "", n.x, n.y].map(csvField).join(",");
+  }));
+  const edges = ["da,a,nome_da,nome_a"].concat(state.edges.map(([a,b]) => [a, b, (node(a) || {}).name, (node(b) || {}).name].map(csvField).join(",")));
+  download("territori.csv", nodes.join("\n"), "text/csv");
+  download("collegamenti.csv", edges.join("\n"), "text/csv");
+});
+document.getElementById("imJson").addEventListener("click", () => document.getElementById("fileIn").click());
+document.getElementById("fileIn").addEventListener("change", ev => {
+  const f = ev.target.files[0]; if (!f) return;
+  const r = new FileReader();
+  r.onload = () => {
+    try {
+      const d = JSON.parse(r.result);
+      if (!Array.isArray(d.nodes) || !Array.isArray(d.edges)) throw new Error("formato");
+      state = migrate(d); selNode = null; linkSrc = null; save(); render(); renderPanel(); flash("importato");
+    } catch(e) { flash("file non valido"); }
+  };
+  r.readAsText(f);
+  ev.target.value = "";
+});
+document.getElementById("reset").addEventListener("click", () => {
+  if (!confirm("Ripristinare la mappa di partenza? Le modifiche andranno perse.")) return;
+  state = migrate(clone(DEFAULT)); selNode = null; linkSrc = null; save(); render(); renderPanel();
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape") { selNode = null; linkSrc = null; render(); renderPanel(); } });
+
+render(); renderPanel();
+</script>
+</body>
+</html>
