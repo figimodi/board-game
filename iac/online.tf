@@ -101,14 +101,8 @@ resource "aws_lambda_function_url" "online" {
   }
 }
 
-resource "aws_lambda_permission" "function_url_invoke_url" {
-  statement_id           = "FunctionURLAllowPublicAccess"
-  action                 = "lambda:InvokeFunctionUrl"
-  function_name          = aws_lambda_function.online.function_name
-  principal              = "*"
-  function_url_auth_type = "NONE"
-}
-
+# AWS itself adds the "InvokeFunctionUrl" permission (statement FunctionURLAllowPublicAccess) when a NONE-auth function URL is created.
+# Since 2025 the function also needs an explicit "InvokeFunction" permission for calls that arrive through the URL:
 resource "aws_lambda_permission" "function_url_invoke_function" {
   statement_id             = "FunctionURLInvokeAllowPublicAccess"
   action                   = "lambda:InvokeFunction"
