@@ -5,7 +5,7 @@
 resource "aws_dynamodb_table" "games" {
   name           = "${var.name}-games"
   billing_mode   = "PROVISIONED" # on-demand capacity is not in the always-free quota, provisioned is
-  read_capacity  = 5
+  read_capacity  = 20 # always-free quota is 25 read + 25 write units in total
   write_capacity = 5
   hash_key       = "id"
   range_key      = "k"

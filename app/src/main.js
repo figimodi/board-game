@@ -54,7 +54,7 @@ const etichette = {};
   f.innerHTML = 'Immagini: © Esri, Maxar, Earthstar Geographics · Rilievo: © Mapzen / AWS Terrain Tiles';
   document.body.appendChild(f);
 }
-window.__map = map; Object.defineProperty(window, "__S", { get: () => S });
+window.__map = map; window.__aggiorna = () => aggiorna(); Object.defineProperty(window, "__S", { get: () => S });
 const $ = (id) => document.getElementById(id);
 const mioTurno = () => !ONLINE.attivo || S.turno === ONLINE.seat;   // online agisce solo chi è di turno
 const Maiusc = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -759,7 +759,7 @@ function renderBarra() {
   if (S.fase === "scarto" && mioTurno()) apriScarto();
 }
 
-function apriModale(html) { $("scatola").innerHTML = html; $("modale").classList.remove("trasparente"); $("modale").hidden = false; }
+function apriModale(html) { $("scatola").innerHTML = html; $("modale").classList.remove("trasparente", "fine"); $("modale").hidden = false; }
 function chiudi() { $("modale").hidden = true; }
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !(att && (att.fase === "perdite" || att.fase === "occupa"))) chiudi(); });
 
@@ -840,9 +840,24 @@ function apriSposta(src, dst) {
   $("ok").onclick = () => { if (esito(E.sposta(S, src, dst, Number($("n").value)))) { chiudi(); sel = null; aggiorna(); } };
 }
 
+// fine partita: classifica con lo stesso stile delle schede dei giocatori
 function apriFineVittoria() {
-  apriModale(`<h2>Partita finita</h2><div>${S.giocatori[S.vincitore].nome} vince!</div>
-    <div class="riga"><button class="primary" onclick="location.reload()">Nuova partita</button></div>`);
+  const dati = S.giocatori.map((g, p) => ({ g, p, st: E.statistiche(S, p), det: E.dettaglioPunti(S, p) }));
+  dati.sort((a, b) => (b.p === S.vincitore) - (a.p === S.vincitore) || a.g.eliminato - b.g.eliminato || b.st.punti - a.st.punti || b.st.territori - a.st.territori);
+  const righe = dati.map((d, i) => `<div class="fv-riga ${d.p === S.vincitore ? "primo" : ""} ${d.g.eliminato ? "eliminato" : ""}" style="--c:${d.g.eliminato ? "#a9aeb3" : d.g.colore}">
+      <div class="fv-testata">
+        <span class="fv-pos">${i + 1}</span>
+        <span class="fv-nome"><b>${d.g.nome}${d.p === S.vincitore ? " · vincitore" : ""}</b><i>${d.st.fazione}</i></span>
+        <span class="fv-stat">${IC("bandiera", "territori")}<b>${d.st.territori}</b> ${IC("armata", "truppe")}<b>${d.st.armate}</b></span>
+        <span class="fv-punti">${IC("punti", "punti")}<b>${d.st.punti}</b></span>
+      </div>
+      <div class="fv-dettaglio">${d.det.map((v) => `<span>+${v.pt} ${v.motivo}</span>`).join("") || "<span>nessun punto</span>"}</div>
+    </div>`).join("");
+  apriModale(`<h2 class="fv-tit">Partita finita</h2>
+    <div class="fv-sotto">${S.giocatori[S.vincitore].nome} vince la partita</div>
+    <div class="fv-lista">${righe}</div>
+    <div class="riga" style="justify-content:center"><button class="primary" onclick="location.reload()">Nuova partita</button></div>`);
+  $("modale").classList.add("fine");
 }
 
 // ---------- azioni dalla barra ----------

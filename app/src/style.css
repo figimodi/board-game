@@ -670,3 +670,22 @@ html, body { overflow: hidden; }
 #fonti { position: absolute; left: 6px; bottom: 3px; z-index: 3; font-size: 10px; color: rgba(255,255,255,.85); text-shadow: 0 0 3px rgba(0,0,0,.9), 0 0 2px rgba(0,0,0,.9); pointer-events: none; }
 body:not(.in-gioco) #fonti { display: none; }
 .avviso { bottom: 26px !important; }
+
+/* classifica di fine partita */
+.modale.fine .scatola { width: min(560px, 94vw); max-height: 88vh; overflow: auto; }
+.fv-tit { text-align: center; font-size: 20px; margin: 0; }
+.fv-sotto { text-align: center; color: var(--muted); margin: 2px 0 12px; }
+.fv-lista { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.fv-riga { border: 2px solid var(--c); border-radius: 5px; overflow: hidden; background: #fff; }
+.fv-riga.primo { box-shadow: 0 0 0 3px #e0a800; }
+.fv-testata { display: flex; align-items: center; gap: 10px; background: var(--c); color: #fff; padding: 6px 10px; }
+.fv-pos { width: 24px; height: 24px; border-radius: 50%; background: rgba(255,255,255,.25); display: flex; align-items: center; justify-content: center; font-weight: 800; }
+.fv-nome { display: flex; flex-direction: column; line-height: 1.15; flex: 1; }
+.fv-nome i { font-size: 12px; opacity: .85; }
+.fv-stat { display: flex; align-items: center; gap: 4px; font-size: 13px; }
+.fv-stat .ic { width: 16px; height: 16px; }
+.fv-stat .ic[alt="territori"] { filter: brightness(0) invert(1); }
+.fv-punti { display: flex; align-items: center; gap: 4px; font-size: 18px; }
+.fv-punti .ic { width: 20px; height: 20px; }
+.fv-dettaglio { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 5px 10px; font-size: 12px; color: #4a3f2c; }
+.fv-riga.eliminato { opacity: .8; }
