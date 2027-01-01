@@ -215,7 +215,7 @@ Vittoria: raggiungere **P punti** controllando il minimo di territori per numero
 
 ## 11. Mappa
 
-Mappa attuale: **37 territori**, **61 collegamenti**, sette regioni, compresa Territori Ribelli. Fonte: `mappa.json`.
+Mappa attuale: **37 territori**, **61 collegamenti**, sette regioni, compresa Territori Ribelli. Fonte: `app/public/data/mappa.json` (generata da `plancia.json`; editor dei poligoni in `app/tools/plancia.html`).
 
 ### La Città (6 territori)
 - Capitale: **Centro**

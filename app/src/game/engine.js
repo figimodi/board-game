@@ -246,6 +246,7 @@ export function puoAttaccare(S, src) {
 export function lancia(S, src, dst, sc) {
   const p = S.turno;
   if (S.occupazione) return { ok: false, msg: "Scegli prima quante truppe portare nel territorio conquistato." };
+  if (S.round) return { ok: false, msg: "Concludi prima le perdite del round in corso." };
   if (S.fase !== "attacco") return { ok: false, msg: "Puoi attaccare solo in fase di attacco." };
   const s = S.nodi[src], d = S.nodi[dst];
   if (!s || s.own !== p) return { ok: false, msg: "Il territorio di partenza deve essere tuo." };

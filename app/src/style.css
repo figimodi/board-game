@@ -661,3 +661,12 @@ html, body { overflow: hidden; }
 /* margine destro di 10 px anche con le carte più piccole */
 .mano-carte { transform: translate(128px, 50px) rotate(-10deg) scale(1.5) !important; }
 #mano:hover .mano-carte { transform: translateX(calc(-1 * ((var(--n) - 1) / 2 * var(--px) - 206px))) !important; }
+
+/* multigiocatore */
+.tu-sei { text-align: center; font-size: 12px; margin: -4px 0 6px; color: var(--muted); }
+.lobby-link { width: 100%; box-sizing: border-box; padding: 6px; font-size: 12px; margin-bottom: 8px; }
+
+/* fonti della mappa */
+#fonti { position: absolute; left: 6px; bottom: 3px; z-index: 3; font-size: 10px; color: rgba(255,255,255,.85); text-shadow: 0 0 3px rgba(0,0,0,.9), 0 0 2px rgba(0,0,0,.9); pointer-events: none; }
+body:not(.in-gioco) #fonti { display: none; }
+.avviso { bottom: 26px !important; }

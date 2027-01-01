@@ -1,7 +1,7 @@
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./style.css";
-import * as E from "./game/engine.js";
+import { E, ONLINE, API, api, applicaRemota, nuovaPartitaOnline, inviaMessaggio, leggiSessione, salvaSessione, dimenticaSessione } from "./online.js";
 import { giocaTurno } from "./game/bot.js";
 import { CFG } from "./game/config.js";
 
@@ -47,8 +47,16 @@ let scambioCon = null;
 let S = null, MAPPA = null, PLANCIA = null, sel = null, azione = null, modo = "normale";
 const labels = {};
 const etichette = {};
+// fonti dei dati della mappa, in basso a sinistra
+{
+  const f = document.createElement("div");
+  f.id = "fonti";
+  f.innerHTML = 'Immagini: © Esri, Maxar, Earthstar Geographics · Rilievo: © Mapzen / AWS Terrain Tiles';
+  document.body.appendChild(f);
+}
 window.__map = map; Object.defineProperty(window, "__S", { get: () => S });
 const $ = (id) => document.getElementById(id);
+const mioTurno = () => !ONLINE.attivo || S.turno === ONLINE.seat;   // online agisce solo chi è di turno
 const Maiusc = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const NOMI_INVENTATI = ["Aldo", "Bruna", "Carlo", "Dora", "Enzo", "Fides"];
 const territoriDi = (S, p) => Object.values(S.nodi).filter((n) => n.own === p);
@@ -365,7 +373,7 @@ function renderDestra() {
   const att = S.turno;
   const anima = ultimoAttivo !== null && ultimoAttivo !== att;   // cambio turno: la nuova scheda si apre con l'animazione
   ultimoAttivo = att;
-  $("destra").innerHTML = `<div class="sezione" id="giocatori-box"><div class="titolo-pannello">Giocatori</div>` + S.giocatori.map((g, p) => {
+  $("destra").innerHTML = `<div class="sezione" id="giocatori-box"><div class="titolo-pannello">Giocatori</div>${ONLINE.attivo ? `<div class="tu-sei">Sei <b>${S.giocatori[ONLINE.seat].nome}</b></div>` : ""}` + S.giocatori.map((g, p) => {
     const st = E.statistiche(S, p);
     const attivo = p === att && !S.vincitore;
     const edifici = Object.entries(st.edifici).map(([k, v]) => `<span class="gc-ed" title="${k}">${IC(k.toLowerCase())}<b>${v}</b></span>`).join("") || `<span class="muted">nessun edificio</span>`;
@@ -415,7 +423,7 @@ const TAB_DEF = [
 ];
 let tabAttivo = null;
 // le schede di acquisto, mercato, baratto e scambio carte esistono solo nella fase di costruzione
-const tabVisibili = () => (S.fase === "costruzione" ? TAB_DEF : []);
+const tabVisibili = () => (S.fase === "costruzione" && mioTurno() ? TAB_DEF : []);
 
 let chiaveTurno = null;
 function renderTabs() {
@@ -566,14 +574,33 @@ function renderTrisSez() {
   };
 }
 
+const rigaRisorse = (o) => Object.entries(o).filter(([, n]) => n > 0).map(([r, n]) => `${n}${IC(r)}`).join(" ") || "niente";
 function proponiScambio(q, dare, ricevere) {
   const a = S.giocatori[S.turno], b = S.giocatori[q];
-  const riga = (o) => Object.entries(o).filter(([, n]) => n > 0).map(([r, n]) => `${n}${IC(r)}`).join(" ") || "niente";
+  if (ONLINE.attivo) {
+    // online la proposta parte dal proponente e il destinatario risponde sul suo schermo
+    if (!mioTurno()) return;
+    inviaMessaggio("_proposta", [q, dare, ricevere]);
+    apriModale(`<h2>Scambio proposto</h2><div>In attesa di ${b.nome}: offri ${rigaRisorse(dare)} in cambio di ${rigaRisorse(ricevere)}.</div>
+      <div class="riga"><button id="ritira">Ritira la proposta</button></div>`);
+    $("ritira").onclick = () => { inviaMessaggio("_rifiuta", []); chiudi(); };
+    return;
+  }
   apriModale(`<h2>Scambio proposto</h2>
-    <div>${a.nome} offre ${riga(dare)} in cambio di ${riga(ricevere)}.</div>
+    <div>${a.nome} offre ${rigaRisorse(dare)} in cambio di ${rigaRisorse(ricevere)}.</div>
     <div class="riga"><button class="primary" id="accetta">${b.nome}: accetta</button><button id="rifiuta">Rifiuta</button></div>`);
   $("accetta").onclick = () => { if (esito(E.scambioTra(S, q, dare, ricevere))) { azzeraScambio(); chiudi(); aggiorna(); } };
   $("rifiuta").onclick = () => { chiudi(); avviso("Scambio rifiutato."); };
+}
+
+// online: il destinatario vede la proposta sul suo schermo
+function apriProposta(q, dare, ricevere) {
+  const a = S.giocatori[S.turno];
+  apriModale(`<h2>Scambio proposto</h2>
+    <div>${a.nome} offre ${rigaRisorse(dare)} in cambio di ${rigaRisorse(ricevere)}.</div>
+    <div class="riga"><button class="primary" id="accetta">Accetta</button><button id="rifiuta">Rifiuta</button></div>`);
+  $("accetta").onclick = () => { if (esito(E.scambioTra(S, q, dare, ricevere))) { chiudi(); aggiorna(); avviso("Scambio concluso."); } };
+  $("rifiuta").onclick = () => { inviaMessaggio("_rifiuta", []); chiudi(); };
 }
 
 const NOME_FASE = { costruzione: "Costruzione", attacco: "Attacco", spostamento: "Spostamento", fine: "Fine turno", scarto: "Scarto risorse", fine_partita: "Fine partita" };
@@ -632,7 +659,7 @@ function renderFase() {
 // mano a ventaglio in basso a destra: si apre al passaggio del mouse; a ogni nuovo turno rientra da destra
 let chiaveMano = null;
 function renderMano() {
-  const g = S.giocatori[S.turno];
+  const g = S.giocatori[ONLINE.attivo ? ONLINE.seat : S.turno];
   const tipi = RISORSE_LIST.filter((r) => g.risorse[r] > 0);
   const n = tipi.length + g.carte.length;
   const pos = (i) => `style="--i:${i};--n:${n}"`;
@@ -662,7 +689,7 @@ function renderProssima() {
   const pr = PROSSIMA[S.fase];
   const g = S.giocatori[S.turno];
   const bloccata = S.fase === "costruzione" && g.pool.length > 0;
-  const nascosta = !pr || S.vincitore !== null;
+  const nascosta = !pr || S.vincitore !== null || !mioTurno();
   ruotaAvanti.style.display = nascosta ? "none" : "";
   ruotaAvanti.dataset.az = pr ? pr.azione : "";
   ruotaAvanti.classList.toggle("off", bloccata);
@@ -729,7 +756,7 @@ function renderBarra() {
 
   $("barra").innerHTML = b.join("");
   $("barra").querySelectorAll("button[data-a]").forEach((el) => (el.onclick = () => onBarra(el.dataset.a)));
-  if (S.fase === "scarto") apriScarto();
+  if (S.fase === "scarto" && mioTurno()) apriScarto();
 }
 
 function apriModale(html) { $("scatola").innerHTML = html; $("modale").classList.remove("trasparente"); $("modale").hidden = false; }
@@ -871,7 +898,7 @@ function renderAttacco() {
   const nomeD = propD === null ? "Banditi" : S.giocatori[propD].nome, colD = propD === null ? "#bdbdbd" : S.giocatori[propD].colore;
   const me = S.giocatori[S.turno];
   const totA = a.sc.f + a.sc.a + a.sc.k, maxTot = uA.f + uA.a + uA.k - 1, dmA = E.dadiDisponibili(uA);
-  const libero = (a.fase === "scelta" || a.fase === "dopo") && !a.conquistato;
+  const libero = (a.fase === "scelta" || a.fase === "dopo") && !a.conquistato && !a.spettatore;
   // una fila per tipo: [−] dadi [+], tutto centrato in orizzontale
   const rigaA = (t) => {
     const disp = dmA[t], unita = CFG.truppePerDado[t];
@@ -901,7 +928,7 @@ function renderAttacco() {
   const puoAncora = libero && E.puoAttaccare(S, a.src);
   attEl.hidden = false;
   attEl.innerHTML = `<div class="att-tit">${s.nome} → ${d.nome}</div>
-    ${a.conquistato ? "" : `${campo}
+    ${a.conquistato ? "" : a.spettatore ? campo : `${campo}
     <div class="att-sez att-sez-dadi">Dadi</div>${E.TIPI.map(rigaA).join("")}
     <div class="att-azione"><button id="attAnn" ${libero ? "" : "disabled"}>Annulla</button><button id="attBtn" class="primary" ${puoAncora && totA > 0 ? "" : "disabled"}>Attacca</button></div>`}
     ${ris}
@@ -936,24 +963,32 @@ function lanciaAttacco() {
   }, n * 140 + 600);
 }
 
+// un lato del menu delle perdite: quante truppe perde e di che tipo (con i pulsanti solo se modificabile)
+function latoPerdite(chi, nome, col, n, disp, obj, modificabile, nota = "") {
+  const tot = obj.f + obj.a + obj.k;
+  const righe = `<div class="riga-ris">${E.TIPI.map((t) => `<div class="col-ris ${disp[t] === 0 ? "spenta" : ""}">${IC(NOME_T[t])}
+    ${!modificabile ? `<span class="qty">${obj[t]}</span>` : `<div class="qty-ctrl">
+      <button class="pm" data-l="${chi}" data-t="${t}" data-d="-1" ${obj[t] > 0 ? "" : "disabled"}>−</button>
+      <span class="qty">${obj[t]}</span>
+      <button class="pm" data-l="${chi}" data-t="${t}" data-d="1" ${obj[t] < disp[t] && tot < n ? "" : "disabled"}>+</button></div>`}
+    <div class="qty-max">max: ${disp[t]}</div></div>`).join("")}</div>`;
+  return `<div class="perd-lato" style="--c:${col}"><div class="att-sez">${chi === "A" ? "Attaccante" : "Difensore"} · ${nome}</div>
+    <div class="perd-n">perde ${n} ${n === 1 ? "truppa" : "truppe"}${nota}</div>${righe}</div>`;
+}
+
+let mpPerdD = null, mpSceltaD = null;   // online: perdite scelte dal difensore (le riceve l'attaccante) / scelta in corso del difensore
+
 function apriMenuPerdite() {
   const a = att, r = a.esito;
   const me = S.giocatori[S.turno];
   const propD = a.pre.ownD, bandito = propD === null;
   const nomeD = bandito ? "Banditi" : S.giocatori[propD].nome, colD = bandito ? "#bdbdbd" : S.giocatori[propD].colore;
-  const lato = (chi, nome, col, n, disp, sceltaObj) => {
-    const tot = sceltaObj.f + sceltaObj.a + sceltaObj.k;
-    const righe = `<div class="riga-ris">${E.TIPI.map((t) => `<div class="col-ris ${disp[t] === 0 ? "spenta" : ""}">${IC(NOME_T[t])}
-      ${chi === "D" && bandito ? `<span class="qty">${sceltaObj[t]}</span>` : `<div class="qty-ctrl">
-        <button class="pm" data-l="${chi}" data-t="${t}" data-d="-1" ${sceltaObj[t] > 0 ? "" : "disabled"}>−</button>
-        <span class="qty">${sceltaObj[t]}</span>
-        <button class="pm" data-l="${chi}" data-t="${t}" data-d="1" ${sceltaObj[t] < disp[t] && tot < n ? "" : "disabled"}>+</button></div>`}
-      <div class="qty-max">max: ${disp[t]}</div></div>`).join("")}</div>`;
-    return `<div class="perd-lato" style="--c:${col}"><div class="att-sez">${chi === "A" ? "Attaccante" : "Difensore"} · ${nome}</div>
-      <div class="perd-n">perde ${n} ${n === 1 ? "truppa" : "truppe"}${chi === "D" && bandito ? " (scelte in automatico)" : ""}</div>${righe}</div>`;
-  };
+  // online il difensore sceglie le sue perdite sul suo schermo: qui si vedono quando arrivano
+  const daRemoto = ONLINE.attivo && !bandito && r.nD > 0;
+  if (daRemoto) a.pD = mpPerdD ? { ...mpPerdD } : { f: 0, a: 0, k: 0 };
+  const nota = bandito ? " (scelte in automatico)" : daRemoto ? (mpPerdD ? "" : " · in attesa della sua scelta…") : "";
   apriModale(`<h2 class="perd-tit">Perdite</h2>
-    <div class="perd-lati">${lato("A", me.nome, me.colore, r.nA, r.c, a.pA)}${lato("D", nomeD, colD, r.nD, a.pre.d, a.pD)}</div>
+    <div class="perd-lati">${latoPerdite("A", me.nome, me.colore, r.nA, r.c, a.pA, true)}${latoPerdite("D", nomeD, colD, r.nD, a.pre.d, a.pD, !bandito && !daRemoto, nota)}</div>
     <div class="riga" style="justify-content:center"><button class="primary" id="perdOk">Conferma</button></div>`);
   $("modale").classList.add("trasparente");
   $("scatola").querySelectorAll("button.pm").forEach((b) => (b.onclick = () => {
@@ -966,6 +1001,7 @@ function apriMenuPerdite() {
   $("perdOk").onclick = () => {
     const res = E.applicaPerdite(S, a.pA, a.pD);
     if (!esito(res)) return;
+    mpPerdD = null;
     chiudi();
     if (res.daOccupare) {
       a.fase = "occupa";
@@ -978,6 +1014,29 @@ function apriMenuPerdite() {
     a.risultato = res; a.fase = "dopo";
     sistemaSc(a);
     aggiorna();
+  };
+}
+
+// online: menu del difensore, sul suo schermo, dopo il lancio dei dadi dell'attaccante
+function apriMenuPerditeDifensore() {
+  const R = S.round;
+  if (!R || !ONLINE.attivo) return;
+  const d = S.nodi[R.dst];
+  if (d.own !== ONLINE.seat || S.turno === ONLINE.seat) return;
+  const att = S.giocatori[S.turno], io = S.giocatori[ONLINE.seat];
+  if (R.nD === 0) return;   // il server lo considera già deciso
+  if (!mpSceltaD) mpSceltaD = E.perditeAuto(d.u, R.nD);
+  apriModale(`<h2 class="perd-tit">${att.nome} ti attacca</h2>
+    <div class="perd-lati perd-solo">${latoPerdite("D", io.nome, io.colore, R.nD, d.u, mpSceltaD, true)}</div>
+    <div class="riga" style="justify-content:center"><button class="primary" id="perdOk">Conferma</button></div>`);
+  $("modale").classList.add("trasparente");
+  $("scatola").querySelectorAll("button.pm").forEach((b) => (b.onclick = () => { mpSceltaD[b.dataset.t] += Number(b.dataset.d); apriMenuPerditeDifensore(); }));
+  $("perdOk").disabled = mpSceltaD.f + mpSceltaD.a + mpSceltaD.k !== R.nD;
+  $("perdOk").onclick = () => {
+    inviaMessaggio("_perdD", [mpSceltaD]);
+    mpSceltaD = null;
+    chiudi();
+    avviso("Perdite inviate: aspetto l'attaccante.");
   };
 }
 
@@ -1041,6 +1100,7 @@ function motivoNoAttacco(id) {
 function onTerritorio(id) {
   const n = S.nodi[id];
   if (S.vincitore !== null && S.fase === "fine_partita") return;
+  if (!mioTurno()) return avviso(`Tocca a ${S.giocatori[S.turno].nome}.`);
   const p = S.turno;
   if (S.fase === "costruzione") {
     if (azione?.tipo === "compra") { esito(E.compra(S, azione.k, id)); }
@@ -1099,6 +1159,128 @@ function aggiorna() {
   if (S.vincitore !== null && S.fase === "fine_partita") apriFineVittoria();
 }
 
+// ---------- multigiocatore ----------
+let sondaggio = null, nAppl = 0, partitaAvviata = false, pollInCorso = false, ultimaLobby = "";
+const urlPartita = (id) => `${location.origin}${location.pathname}?partita=${id}${new URLSearchParams(location.search).get("api") ? "&api=" + encodeURIComponent(API) : ""}`;
+
+function avviaSondaggio() { clearInterval(sondaggio); sondaggio = setInterval(pollOnline, 1500); pollOnline(); }
+function esciOnline() { clearInterval(sondaggio); dimenticaSessione(); location.href = location.pathname + (new URLSearchParams(location.search).get("api") ? "?api=" + encodeURIComponent(API) : ""); }
+
+function apriOnline(codice = "") {
+  const nome = (() => { try { return localStorage.getItem("valsesia-nome") || ""; } catch { return ""; } })();
+  $("scatola").innerHTML = `<div class="setup">
+    <div class="setup-titolo">Online</div>
+    <div class="setup-label setup-centro">Il tuo nome</div>
+    <div class="setup-giocatori"><div class="setup-riga"><input id="onNome" value="${nome}" maxlength="18" placeholder="Nome"></div></div>
+    ${codice ? "" : `<button class="setup-via primary" id="onCrea">Crea una partita</button>
+    <div class="setup-label setup-centro" style="margin-top:14px">oppure entra con un codice</div>`}
+    <div class="setup-giocatori"><div class="setup-riga"><input id="onCodice" value="${codice}" maxlength="5" placeholder="CODICE" style="text-transform:uppercase"></div></div>
+    <button class="setup-via ${codice ? "primary" : ""}" id="onUnisci">Unisciti</button>
+    <button class="setup-via" id="onIndietro">Indietro</button>
+    <div id="onErr" class="muted" style="text-align:center"></div></div>`;
+  $("modale").hidden = false;
+  const nomeScelto = () => { const n = $("onNome").value.trim(); try { localStorage.setItem("valsesia-nome", n); } catch { /* niente */ } return n; };
+  const errore = (m) => { $("onErr").textContent = m; };
+  const entra = (r, id) => {
+    if (!r.ok) return errore(r.errore || "Errore");
+    ONLINE.id = id; ONLINE.token = r.token; ONLINE.seat = r.seat; salvaSessione();
+    history.replaceState(null, "", urlPartita(id));
+    ultimaLobby = ""; avviaSondaggio();
+  };
+  if ($("onCrea")) $("onCrea").onclick = async () => { try { const r = await api("crea", { nome: nomeScelto() }); entra(r, r.id); } catch { errore("Server non raggiungibile."); } };
+  $("onUnisci").onclick = async () => {
+    const id = $("onCodice").value.trim().toUpperCase();
+    if (id.length !== 5) return errore("Il codice ha 5 caratteri.");
+    try { entra(await api("unisci", { id, nome: nomeScelto() }), id); } catch { errore("Server non raggiungibile."); }
+  };
+  $("onIndietro").onclick = () => { codice ? (location.href = location.pathname) : apriSetup(); };
+}
+
+function aggiornaLobby(r) {
+  const io = ONLINE.seat, host = io === 0;
+  $("scatola").innerHTML = `<div class="setup">
+    <div class="setup-titolo">Partita ${ONLINE.id}</div>
+    <div class="setup-label setup-centro">Invia questo link agli altri giocatori</div>
+    <input class="lobby-link" readonly value="${urlPartita(ONLINE.id)}" onclick="this.select()">
+    <div class="setup-label setup-centro">Giocatori (${r.nomi.length}/6)</div>
+    <div class="setup-giocatori">${r.nomi.map((n, i) => `<div class="setup-riga"><span class="setup-pallino"></span><b>${n}</b>${i === io ? " (tu)" : ""}${i === 0 ? " · host" : ""}</div>`).join("")}</div>
+    ${host ? `<button class="setup-via primary" id="onAvvia" ${r.nomi.length < 2 ? "disabled" : ""}>Avvia la partita</button>` : `<div class="muted" style="text-align:center;margin:8px 0">In attesa che ${r.nomi[0]} avvii la partita…</div>`}
+    <button class="setup-via" id="onEsci">Esci</button></div>`;
+  $("modale").hidden = false;
+  if ($("onAvvia")) $("onAvvia").onclick = async () => { const x = await api("avvia", { id: ONLINE.id, token: ONLINE.token }); if (!x.ok) avviso(x.errore); else pollOnline(); };
+  $("onEsci").onclick = esciOnline;
+}
+
+function avviaOnline(r) {
+  ONLINE.attivo = true; partitaAvviata = true; nAppl = 0; ONLINE.inVolo = []; mpPerdD = null; mpSceltaD = null;
+  S = nuovaPartitaOnline(MAPPA, r.nomi, r.seme);
+  document.body.classList.add("in-gioco");
+  chiudiAtt(); chiudi(); sel = null; azione = null; modo = "normale";
+  aggiorna();
+  avviso(`Partita online: sei ${S.giocatori[ONLINE.seat].nome}.`);
+}
+
+function risincronizza() {   // riparte dal log completo (dopo un errore o un buco nelle azioni)
+  partitaAvviata = false; nAppl = 0; ONLINE.inVolo = []; mpPerdD = null; mpSceltaD = null;
+  chiudiAtt(); chiudi();
+}
+ONLINE.suErrore = (m) => { avviso("Errore: " + m); risincronizza(); };
+
+// esegue un'azione fatta da un altro giocatore (le mie sono già state applicate)
+function applicaVoce(a) {
+  if (a.seat === ONLINE.seat && ONLINE.inVolo[0] === a.fn) { ONLINE.inVolo.shift(); return; }
+  const aperto = (testo) => $("modale").hidden === false && $("scatola").textContent.includes(testo);
+  if (a.fn === "_proposta") { if (a.args[0] === ONLINE.seat) apriProposta(...a.args); return; }
+  if (a.fn === "_rifiuta") { if (aperto("Scambio proposto")) chiudi(); avviso("Scambio non concluso."); return; }
+  if (a.fn === "_perdD") { mpPerdD = a.args[0]; if (att?.fase === "perdite") apriMenuPerdite(); return; }
+  let pre = null;
+  if (a.fn === "lancia") { const s = S.nodi[a.args[0]], d = S.nodi[a.args[1]]; pre = { a: { ...s.u }, d: { ...d.u }, ownD: d.own }; }
+  const res = applicaRemota(S, a.fn, a.args);
+  if (a.fn === "lancia") { mpSceltaD = null; if (res && res.ok !== false) mostraAttaccoAltrui(a.args[0], a.args[1], pre, res); apriMenuPerditeDifensore(); }
+  if (a.fn === "applicaPerdite") {
+    if (aperto("ti attacca")) chiudi();
+    if (att?.spettatore) {
+      // si chiude da sola poco dopo; se c'è una conquista resta finché l'attaccante sceglie le truppe
+      if (!res?.daOccupare) setTimeout(() => { if (att?.spettatore) { chiudiAtt(); aggiorna(); } }, 2500);
+    }
+  }
+  if (a.fn === "occupa" && att?.spettatore) setTimeout(() => { if (att?.spettatore) { chiudiAtt(); aggiorna(); } }, 1500);
+  if (a.fn === "scambioTra") { if (aperto("Scambio proposto")) chiudi(); azzeraScambio(); avviso("Scambio concluso."); }
+}
+
+// online: chi non è di turno vede la freccia d'attacco e i dadi dell'attaccante (lo stesso tiro, ricostruito con lo stesso seme)
+function mostraAttaccoAltrui(src, dst, pre, r) {
+  if (att) { clearTimeout(att.tm); }
+  att = { id: ++attSeq, src, dst, sc: { ...r.dadiA }, fase: "esito", esito: r, pre, conquistato: false, spettatore: true, risultato: null };
+  renderAttacco();
+}
+
+async function pollOnline() {
+  if (!ONLINE.id || pollInCorso) return;
+  pollInCorso = true;
+  try {
+    const r = await api("stato", { id: ONLINE.id, da: nAppl });
+    if (!r.ok) { avviso(r.errore); if (/non trovata/i.test(r.errore || "")) esciOnline(); return; }
+    if (r.stato === "lobby") { const k = JSON.stringify(r.nomi); if (k !== ultimaLobby) { ultimaLobby = k; aggiornaLobby(r); } return; }
+    if (!partitaAvviata) avviaOnline(r);
+    let cambiato = false;
+    for (const a of r.azioni) {
+      if (a.n < nAppl) continue;
+      if (a.n > nAppl) { risincronizza(); return; }
+      nAppl++; cambiato = true;
+      applicaVoce(a);
+    }
+    if (cambiato) aggiorna();
+    if (cambiato && mioTurno() && r.azioni.some((a) => a.seat !== ONLINE.seat && (a.fn === "fineTurno" || a.fn === "scarta"))) avviso("Tocca a te.");
+  } catch { /* rete assente: si riprova al prossimo giro */ } finally { pollInCorso = false; }
+}
+
+async function entraInPartita(codice) {
+  const s = leggiSessione();
+  if (s && s.id === codice) { ONLINE.id = s.id; ONLINE.token = s.token; ONLINE.seat = s.seat; $("modale").hidden = false; return avviaSondaggio(); }
+  apriOnline(codice);
+}
+
 // ---------- avvio ----------
 function apriSetup() {
   let n = 4;
@@ -1114,7 +1296,9 @@ function apriSetup() {
           <div class="setup-riga"><span class="setup-pallino" style="background:${colore(i)}"></span>
           <input id="nm${i}" value="${NOMI_INVENTATI[i]}" maxlength="18"></div>`).join("")}</div>
         <button class="setup-via primary" id="via">Inizia la partita</button>
+        ${API ? `<button class="setup-via" id="onLine">Gioca online con altri giocatori</button>` : ""}
       </div>`;
+    if ($("onLine")) $("onLine").onclick = () => apriOnline();
     $("scatola").querySelectorAll("button[data-n]").forEach((b) => (b.onclick = () => { n = Number(b.dataset.n); disegna(); }));
     $("via").onclick = () => {
       const nomi = Array.from({ length: n }, (_, i) => $("nm" + i).value.trim() || NOMI_INVENTATI[i]);
@@ -1134,6 +1318,8 @@ map.on("load", async () => {
   PLANCIA = await (await fetch("/data/plancia.json")).json();
   avviaMappa();
   if (new URLSearchParams(location.search).has("mock")) return avviaMock();
+  const codice = new URLSearchParams(location.search).get("partita");
+  if (API && codice) return entraInPartita(codice.toUpperCase());
   apriSetup();
 });
 

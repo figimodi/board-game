@@ -1,1 +1,10 @@
 node_modules/
+iac/.terraform/
+iac/*.tfstate*
+iac/terraform.tfvars
+dist/
+.DS_Store
+iac/.build/
+iac/lambda/game/
+iac/lambda/mappa.json
+iac/backend.hcl

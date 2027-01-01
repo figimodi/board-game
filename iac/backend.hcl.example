@@ -1,0 +1,6 @@
+# copy to backend.hcl (git-ignored) and fill in
+bucket       = "YOUR-STATE-BUCKET"
+key          = "valsesia-board-game/terraform.tfstate"
+region       = "eu-south-1"
+# use_lockfile = true   # S3 native locking, needs Terraform >= 1.10
+encrypt      = true
